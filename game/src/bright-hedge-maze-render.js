@@ -1,12 +1,14 @@
-// Bright hedge-maze rendering for Lanternfall v2.
-// Design rule (squint test): at 768x480 the maze, the gold EXIT gate, the
-// purple keeper, the red patrolling wardens and the TIME / STEPS / SHARDS
-// counters must all read in one glance. So: pale paths, deep-green hedges,
-// only a whisper of fog, oversized characters, an oversized gate, big HUD
-// pills, and a slim parchment map strip instead of a text panel.
+// Bright hedge-maze rendering for Lanternfall v3.
+// Design rule (squint test): at 768x480 the maze, the chained gold EXIT
+// gate, the golden KEY, the swirling PORTAL pair, the purple keeper, the
+// red patrolling wardens and the TIME / STEPS / SHARDS / KEY / OIL HUD
+// must all read in one glance. So: pale paths, deep-green hedges, only a
+// whisper of fog, oversized characters and props with name tags, an
+// oversized gate, big HUD pills, and a slim parchment map strip.
 // Pure canvas, no images — every leaf, star and stone is drawn from code.
 
-import { VIEW, MAZE_AREA, PANEL, LEVELS, JUDGE_LINE, formatTime } from './gardens-five-levels.js';
+import { VIEW, MAZE_AREA, PANEL, LEVELS, JUDGE_LINE, formatTime } from './gardens-six-levels-dawn-ending.js';
+import { lanternLightRadius, OIL_MAX } from './key-gate-portal-lantern-oil.js';
 import { cellHash } from './braided-maze-and-pathfinding.js';
 
 export function cellSize(maze) {
@@ -174,15 +176,140 @@ function drawGlowingExitGate(ctx, state, t) {
     ctx.fill();
   }
   ctx.globalAlpha = 1;
-  // EXIT sign, sized to survive the shrink to cover size.
-  const signW = Math.max(64, cs * 1.15), signH = Math.max(26, cs * 0.42);
-  ctx.fillStyle = '#fff3cf';
-  roundRect(ctx, c.x - signW / 2, c.y - h / 2 - signH - 4, signW, signH, 7); ctx.fill();
-  ctx.strokeStyle = '#8a5a00'; ctx.lineWidth = 2.5; ctx.stroke();
-  ctx.fillStyle = '#7a2d00';
-  ctx.font = `900 ${Math.max(17, cs * 0.34)}px system-ui, sans-serif`;
+  // EXIT sign, sized to survive the shrink to cover size. Chained shut
+  // (dark sign, padlock, crossed chains) until the golden key is held.
+  const locked = !state.hasKey;
+  if (locked) drawLockedGateChains(ctx, c, w, h, cs);
+  const signW = Math.max(92, cs * 1.7), signH = Math.max(28, cs * 0.46);
+  const signX = Math.min(c.x, MAZE_AREA.x + MAZE_AREA.w - signW / 2 - 4);
+  ctx.fillStyle = locked ? '#3d2b1f' : '#fff3cf';
+  roundRect(ctx, signX - signW / 2, c.y - h / 2 - signH - 6, signW, signH, 7); ctx.fill();
+  ctx.strokeStyle = locked ? '#ffd97a' : '#8a5a00'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.fillStyle = locked ? '#ffd97a' : '#7a2d00';
+  ctx.font = `900 ${Math.max(16, cs * 0.32)}px system-ui, sans-serif`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('EXIT ➜', c.x, c.y - h / 2 - signH / 2 - 3);
+  ctx.fillText(locked ? 'EXIT · LOCKED' : 'EXIT OPEN ➜', signX, c.y - h / 2 - signH / 2 - 5);
+  if (locked) { // padlock body on the gate itself
+    ctx.fillStyle = '#f5a623'; ctx.strokeStyle = '#7a2d00'; ctx.lineWidth = 2.5;
+    roundRect(ctx, c.x - cs * 0.22, c.y - cs * 0.05, cs * 0.44, cs * 0.4, cs * 0.08);
+    ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#e8edf7'; ctx.lineWidth = Math.max(3, cs * 0.09);
+    ctx.beginPath(); ctx.arc(c.x, c.y - cs * 0.05, cs * 0.16, Math.PI, 0); ctx.stroke();
+    ctx.fillStyle = '#7a2d00';
+    ctx.beginPath(); ctx.arc(c.x, c.y + cs * 0.13, cs * 0.07, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+
+// Name tag over a prop, same squint-proof style as YOU / WARDEN.
+function drawPropTag(ctx, x, y, text, bg, cs) {
+  ctx.font = `900 ${Math.max(12, cs * 0.25)}px system-ui, sans-serif`;
+  const tagW = ctx.measureText(text).width + 16;
+  const tagH = Math.max(20, cs * 0.37);
+  ctx.fillStyle = bg;
+  roundRect(ctx, x - tagW / 2, y - tagH, tagW, tagH, 8); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y - tagH / 2 + 1);
+}
+
+// Crossed chains over a locked gate: the detour, drawn honestly.
+function drawLockedGateChains(ctx, c, w, h, cs) {
+  ctx.strokeStyle = '#2b2b33';
+  ctx.lineWidth = Math.max(4, cs * 0.13);
+  ctx.lineCap = 'round';
+  for (const flip of [1, -1]) {
+    ctx.beginPath();
+    ctx.moveTo(c.x - w / 2, c.y - flip * h * 0.38);
+    ctx.lineTo(c.x + w / 2, c.y + flip * h * 0.38);
+    ctx.stroke();
+    ctx.strokeStyle = '#9aa3b8';
+    ctx.lineWidth = Math.max(2, cs * 0.05);
+    ctx.setLineDash([cs * 0.14, cs * 0.1]);
+    ctx.beginPath();
+    ctx.moveTo(c.x - w / 2, c.y - flip * h * 0.38);
+    ctx.lineTo(c.x + w / 2, c.y + flip * h * 0.38);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#2b2b33';
+    ctx.lineWidth = Math.max(4, cs * 0.13);
+  }
+}
+
+// The golden key: oversized, glowing, tagged — the reason for the detour.
+function drawGoldenKey(ctx, state, t) {
+  if (!state.key || state.key.taken) return;
+  const c = cellCenter(state.maze, state.key.x, state.key.y);
+  const cs = c.cs;
+  const bob = Math.sin(t * 2.8) * cs * 0.08;
+  const glow = ctx.createRadialGradient(c.x, c.y + bob, 1, c.x, c.y + bob, cs * 1.25);
+  glow.addColorStop(0, 'rgba(255,215,90,0.9)');
+  glow.addColorStop(1, 'rgba(255,215,90,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(c.x - cs * 1.25, c.y + bob - cs * 1.25, cs * 2.5, cs * 2.5);
+  ctx.save();
+  ctx.translate(c.x, c.y + bob);
+  ctx.rotate(-0.6 + Math.sin(t * 2.8) * 0.08);
+  ctx.strokeStyle = '#f5a623'; ctx.fillStyle = '#ffd94d';
+  ctx.lineWidth = Math.max(4, cs * 0.13); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(-cs * 0.28, 0, cs * 0.24, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-cs * 0.06, 0); ctx.lineTo(cs * 0.48, 0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cs * 0.3, 0); ctx.lineTo(cs * 0.3, cs * 0.24); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cs * 0.48, 0); ctx.lineTo(cs * 0.48, cs * 0.32); ctx.stroke();
+  ctx.restore();
+  drawPropTag(ctx, c.x, c.y - cs * 0.62 + bob, 'KEY', '#b97a10', cs);
+}
+
+// The portal pair: two swirling rings, cyan and violet, tagged PORTAL.
+function drawPortalPair(ctx, state, t) {
+  const colors = [['#22d3ee', '#0e7490'], ['#c084fc', '#7e22ce']];
+  (state.portals || []).forEach((portal, i) => {
+    const c = cellCenter(state.maze, portal.x, portal.y);
+    const cs = c.cs;
+    const [bright, deep] = colors[i % 2];
+    const glow = ctx.createRadialGradient(c.x, c.y, 1, c.x, c.y, cs * 1.05);
+    glow.addColorStop(0, bright + 'cc');
+    glow.addColorStop(1, bright + '00');
+    ctx.fillStyle = glow;
+    ctx.fillRect(c.x - cs * 1.05, c.y - cs * 1.05, cs * 2.1, cs * 2.1);
+    for (let ring = 0; ring < 3; ring++) {
+      ctx.strokeStyle = ring % 2 ? deep : bright;
+      ctx.lineWidth = Math.max(3, cs * (0.13 - ring * 0.03));
+      ctx.setLineDash([cs * 0.34, cs * 0.2]);
+      ctx.lineDashOffset = (i ? -1 : 1) * t * cs * (0.9 + ring * 0.35);
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, cs * (0.44 - ring * 0.11), cs * (0.52 - ring * 0.12), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(c.x, c.y, cs * 0.09, 0, Math.PI * 2); ctx.fill();
+    drawPropTag(ctx, c.x, c.y - cs * 0.68, 'PORTAL', deep, cs);
+  });
+}
+
+// Lantern-oil flasks: orange bottles that keep the light alive.
+function drawLanternOilFlasks(ctx, state, t) {
+  for (const flask of state.flasks || []) {
+    if (flask.taken) continue;
+    const c = cellCenter(state.maze, flask.x, flask.y);
+    const cs = c.cs;
+    const bob = Math.sin(t * 2.2 + flask.x) * cs * 0.05;
+    const glow = ctx.createRadialGradient(c.x, c.y + bob, 1, c.x, c.y + bob, cs * 0.8);
+    glow.addColorStop(0, 'rgba(255,150,60,0.8)');
+    glow.addColorStop(1, 'rgba(255,150,60,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(c.x - cs * 0.8, c.y + bob - cs * 0.8, cs * 1.6, cs * 1.6);
+    ctx.fillStyle = '#ff8a2a'; ctx.strokeStyle = '#7a2d00'; ctx.lineWidth = 2.5;
+    roundRect(ctx, c.x - cs * 0.17, c.y - cs * 0.12 + bob, cs * 0.34, cs * 0.46, cs * 0.12);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#3d2b1f';
+    roundRect(ctx, c.x - cs * 0.09, c.y - cs * 0.3 + bob, cs * 0.18, cs * 0.2, 3); ctx.fill();
+    ctx.fillStyle = '#ffe6a8';
+    ctx.beginPath(); ctx.arc(c.x, c.y + cs * 0.1 + bob, cs * 0.09, 0, Math.PI * 2); ctx.fill();
+    drawPropTag(ctx, c.x, c.y - cs * 0.5 + bob, 'OIL', '#c2410c', cs);
+  }
 }
 
 function drawMoonShards(ctx, state, t) {
@@ -338,18 +465,20 @@ function drawLanternLightAndLightFog(ctx, state, t) {
   for (const cell of maze.cells) {
     const seen = explored.has(cell.y * maze.cols + cell.x);
     if (!seen) {
-      ctx.fillStyle = 'rgba(16,24,64,0.2)';
+      const oilFrac = Math.max(0, Math.min(1, (state.oil ?? OIL_MAX) / OIL_MAX));
+      ctx.fillStyle = `rgba(16,24,64,${0.34 - 0.15 * oilFrac})`;
       ctx.fillRect(ox + cell.x * cs - 0.5, oy + cell.y * cs - 0.5, cs + 1, cs + 1);
     }
   }
   const px = ox + player.x * cs, py = oy + player.y * cs;
   const flicker = 1 + Math.sin(t * 9.3) * 0.02;
-  const light = ctx.createRadialGradient(px, py, cs * 0.2, px, py, cs * 3.2 * flicker);
+  const lightR = cs * lanternLightRadius(state.oil ?? OIL_MAX) * flicker;
+  const light = ctx.createRadialGradient(px, py, cs * 0.2, px, py, lightR);
   light.addColorStop(0, 'rgba(255,210,110,0.36)');
   light.addColorStop(1, 'rgba(255,170,80,0)');
   ctx.globalCompositeOperation = 'lighter';
   ctx.fillStyle = light;
-  ctx.fillRect(px - cs * 3.2, py - cs * 3.2, cs * 6.4, cs * 6.4);
+  ctx.fillRect(px - lightR, py - lightR, lightR * 2, lightR * 2);
   ctx.globalCompositeOperation = 'source-over';
 }
 
@@ -379,12 +508,31 @@ function drawCaughtByWardenBanner(ctx, state) {
   ctx.fillText('WARDEN CAUGHT YOU!  +8s · shard dropped', x + w / 2, y + h / 2 + 1);
 }
 
+function drawGateBanner(ctx, state) {
+  let text = null, bg = null;
+  if (state.lockedTimer > 0) { text = 'EXIT IS LOCKED — fetch the golden KEY!'; bg = 'rgba(61,43,31,0.95)'; }
+  else if (state.keyTimer > 0) { text = 'GOLDEN KEY! The EXIT gate is open ➜'; bg = 'rgba(146,96,8,0.95)'; }
+  else if (state.portalTimer > 0) { text = 'PORTAL! The garden folds in half'; bg = 'rgba(14,116,144,0.95)'; }
+  if (!text) return;
+  const w = 760, h = 66, x = (MAZE_AREA.x + MAZE_AREA.w / 2) - w / 2, y = MAZE_AREA.y + 18;
+  ctx.fillStyle = bg;
+  roundRect(ctx, x, y, w, h, 16); ctx.fill();
+  ctx.strokeStyle = '#ffd97a'; ctx.lineWidth = 3.5; ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 31px system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x + w / 2, y + h / 2 + 1);
+}
+
 export function drawBrightHedgeMaze(ctx, state, t) {
   drawDawnSky(ctx, state.level.palette, t);
   drawPalePathsAndStartStone(ctx, state);
   drawMoonShards(ctx, state, t);
   drawDeepGreenHedges(ctx, state);
   drawLanternLightAndLightFog(ctx, state, t);
+  drawPortalPair(ctx, state, t);
+  drawLanternOilFlasks(ctx, state, t);
+  drawGoldenKey(ctx, state, t);
   drawGlowingExitGate(ctx, state, t);
   drawFireflies(ctx, state, t);
   drawPatrollingWardens(ctx, state, t);
@@ -396,6 +544,7 @@ export function drawBrightHedgeMaze(ctx, state, t) {
   }
   ctx.globalAlpha = 1;
   drawCaughtByWardenBanner(ctx, state);
+  if (!state.caughtTimer) drawGateBanner(ctx, state);
 }
 
 // ---- HUD: timed and counted, big enough to read at 768x480 ----------------
@@ -428,11 +577,29 @@ export function drawHudTimerStepsShards(ctx, state) {
   ctx.fillText('LANTERNFALL', 24, 34);
   ctx.fillStyle = '#d7def5';
   ctx.font = '700 18px system-ui, sans-serif';
-  ctx.fillText(`Garden ${state.levelIndex + 1}/5 · ${state.level.name}`, 26, 66);
-  let x = 400;
-  x += hudPill(ctx, x, 12, 'TIME', formatTime(state.elapsed), '#ffd97a') + 12;
-  x += hudPill(ctx, x, 12, 'STEPS', String(state.steps), '#8fd8ff') + 12;
-  hudPill(ctx, x, 12, 'SHARDS', `${state.shardsTaken}/${state.shards.length}`, '#c9b8ff');
+  ctx.fillText(`Garden ${state.levelIndex + 1}/6 · ${state.level.name}`, 26, 66);
+  let x = 392;
+  x += hudPill(ctx, x, 12, 'TIME', formatTime(state.elapsed), '#ffd97a') + 10;
+  x += hudPill(ctx, x, 12, 'STEPS', String(state.steps), '#8fd8ff') + 10;
+  x += hudPill(ctx, x, 12, 'SHARDS', `${state.shardsTaken}/${state.shards.length}`, '#c9b8ff') + 10;
+  x += hudPill(ctx, x, 12, 'KEY', state.hasKey ? 'GOT IT ✓' : 'FIND IT', '#ffd94d') + 10;
+  // Lantern oil bar: full and gold, guttering red as the light dies.
+  const oilFrac = Math.max(0, Math.min(1, (state.oil ?? OIL_MAX) / OIL_MAX));
+  const oilW = Math.max(118, 1224 - x);
+  ctx.fillStyle = 'rgba(8,16,40,0.85)';
+  roundRect(ctx, x, 12, oilW, 50, 25); ctx.fill();
+  ctx.strokeStyle = oilFrac < 0.25 ? '#ff5a3a' : '#ff8a2a'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#c7d2f5';
+  ctx.font = '800 15px system-ui, sans-serif';
+  ctx.fillText('OIL', x + 16, 26);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 17px system-ui, sans-serif';
+  ctx.fillText(`${Math.round(oilFrac * 100)}%`, x + 16, 47);
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  roundRect(ctx, x + 62, 30, oilW - 76, 14, 7); ctx.fill();
+  ctx.fillStyle = oilFrac < 0.25 ? '#ff5a3a' : '#ffb35c';
+  if (oilFrac > 0.02) { roundRect(ctx, x + 62, 30, (oilW - 76) * oilFrac, 14, 7); ctx.fill(); }
   // One big line that says what the game is, as honest in-game UI.
   ctx.fillStyle = '#f59a3c';
   roundRect(ctx, 24, 80, 1232, 34, 17); ctx.fill();
@@ -467,7 +634,7 @@ export function drawParchmentFogMapPanel(ctx, state, t) {
   ctx.fillText(`${pct}% charted`, PANEL.x + PANEL.w / 2, PANEL.y + 88);
 
   const mapX = PANEL.x + 16, mapY = PANEL.y + 112;
-  const mapW = PANEL.w - 32, mapH = 218;
+  const mapW = PANEL.w - 32, mapH = 188;
   const mcs = Math.min(mapW / maze.cols, mapH / maze.rows);
   const mx0 = mapX + (mapW - mcs * maze.cols) / 2;
   const my0 = mapY + (mapH - mcs * maze.rows) / 2;
@@ -494,6 +661,21 @@ export function drawParchmentFogMapPanel(ctx, state, t) {
     ctx.beginPath();
     ctx.arc(mx0 + (shard.x + 0.5) * mcs, my0 + (shard.y + 0.5) * mcs, Math.max(3, mcs * 0.2), 0, Math.PI * 2);
     ctx.fill();
+  }
+  if (state.key && !state.key.taken) {
+    ctx.fillStyle = '#f5a623'; ctx.strokeStyle = '#7a2d00'; ctx.lineWidth = 1.6;
+    const kx = mx0 + (state.key.x + 0.5) * mcs, ky = my0 + (state.key.y + 0.5) * mcs;
+    ctx.beginPath();
+    ctx.moveTo(kx, ky - mcs * 0.42); ctx.lineTo(kx + mcs * 0.42, ky);
+    ctx.lineTo(kx, ky + mcs * 0.42); ctx.lineTo(kx - mcs * 0.42, ky);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  for (const portal of state.portals || []) {
+    ctx.strokeStyle = '#0891b2'; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(mx0 + (portal.x + 0.5) * mcs, my0 + (portal.y + 0.5) * mcs,
+      Math.max(4, mcs * 0.34), 0, Math.PI * 2);
+    ctx.stroke();
   }
   // Wardens on the map too: red dots you can plan around.
   for (const w of state.wardens || []) {
@@ -522,31 +704,33 @@ export function drawParchmentFogMapPanel(ctx, state, t) {
   ctx.beginPath(); ctx.arc(pxp, pyp, Math.max(4.5, mcs * 0.32), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
   // Legend in three big lines, then par, then the warden warning.
-  let ly = PANEL.y + 356;
+  let ly = PANEL.y + 330;
   ctx.textAlign = 'left';
-  ctx.font = '800 17px system-ui, sans-serif';
+  ctx.font = '800 16.5px system-ui, sans-serif';
   const legend = [
     ['#6d3fb0', 'you, the keeper'],
     ['#c81e1e', 'warden — avoid!'],
+    ['#f5a623', state.hasKey ? 'KEY held ✓ gate open' : 'golden KEY unlocks EXIT'],
+    ['#0891b2', 'PORTAL pair — step in'],
     ['#f59a3c', 'EXIT gate ★'],
   ];
   legend.forEach(([color, text], i) => {
     ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(PANEL.x + 30, ly + i * 27, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(PANEL.x + 30, ly + i * 24, 8, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#4a3418';
-    ctx.fillText(text, PANEL.x + 48, ly + i * 27);
+    ctx.fillText(text, PANEL.x + 48, ly + i * 24);
   });
-  ly += 88;
+  ly += 128;
   ctx.fillStyle = '#4a3418';
   ctx.font = '900 19px system-ui, sans-serif';
   ctx.fillText(`Par  ${formatTime(state.parTime)}`, PANEL.x + 24, ly);
   ctx.fillStyle = '#8a6a35';
   ctx.font = '800 17px system-ui, sans-serif';
-  ctx.fillText(state.bestTime ? `Best  ${formatTime(state.bestTime)}` : 'Beat par for ★★★', PANEL.x + 24, ly + 27);
+  ctx.fillText(state.bestTime ? `Best  ${formatTime(state.bestTime)}` : 'Beat par for ★★★', PANEL.x + 24, ly + 26);
   ctx.fillStyle = '#4a3418';
-  ctx.font = '700 15.5px system-ui, sans-serif';
-  ctx.fillText('WASD / arrows / click', PANEL.x + 24, ly + 58);
-  ctx.fillText('Shift hurry · R restart', PANEL.x + 24, ly + 80);
+  ctx.font = '700 15px system-ui, sans-serif';
+  ctx.fillText('WASD / arrows / click-to-walk', PANEL.x + 24, ly + 52);
+  ctx.fillText('Shift hurry · R restart · M mute', PANEL.x + 24, ly + 74);
 }
 
 // ---- Screens ---------------------------------------------------------------
@@ -564,7 +748,7 @@ export function button(ctx, state, id, x, y, w, h, label, primary = false, onLig
   state.buttons.push({ id, x, y, w, h });
 }
 
-export function drawTitleFiveGardens(ctx, state, t) {
+export function drawTitleSixGardens(ctx, state, t) {
   drawBrightHedgeMaze(ctx, state, t);
   ctx.fillStyle = 'rgba(6,10,36,0.55)';
   ctx.fillRect(0, 0, VIEW.w, VIEW.h);
@@ -580,9 +764,9 @@ export function drawTitleFiveGardens(ctx, state, t) {
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#ffffff';
   ctx.font = '700 21px system-ui, sans-serif';
-  ctx.fillText('Guide the lantern keeper to the glowing EXIT gate.', VIEW.w / 2, 218);
-  ctx.fillText('Wardens patrol every garden — caught costs +8s and a shard.', VIEW.w / 2, 248);
-  const cardW = 208, cardH = 150, gap = 18;
+  ctx.fillText('Fetch the golden KEY, dodge the patrolling wardens, unlock the EXIT gate.', VIEW.w / 2, 218);
+  ctx.fillText('Portals fold each garden. Lantern oil burns down — grab flasks to stay lit.', VIEW.w / 2, 248);
+  const cardW = 188, cardH = 150, gap = 14;
   const totalW = LEVELS.length * cardW + (LEVELS.length - 1) * gap;
   const startX = (VIEW.w - totalW) / 2, cardY = 288;
   LEVELS.forEach((level, i) => {
@@ -611,10 +795,10 @@ export function drawTitleFiveGardens(ctx, state, t) {
     ctx.fillText(`${i + 1}. ${level.name}`, x + cardW / 2, cardY + 92);
     ctx.fillStyle = '#d7def5';
     ctx.font = '700 14px system-ui, sans-serif';
-    ctx.fillText(`${level.cols}×${level.rows} · ${level.wardens} warden${level.wardens > 1 ? 's' : ''} · ${level.shards} shards`, x + cardW / 2, cardY + 116);
+    ctx.fillText(`${level.cols}×${level.rows} maze · ${level.wardens} wardens`, x + cardW / 2, cardY + 116);
     const stars = state.stars[i] || 0;
-    ctx.font = '21px system-ui, sans-serif';
     ctx.fillStyle = '#ffd97a';
+    ctx.font = reached ? '21px system-ui, sans-serif' : '700 13px system-ui, sans-serif';
     ctx.fillText(reached ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : 'finish the garden before', x + cardW / 2, cardY + 138);
     if (reached) state.buttons.push({ id: `level:${i}`, x, y: cardY, w: cardW, h: cardH });
   });
@@ -631,7 +815,8 @@ export function drawWinThreeStars(ctx, state, t) {
   drawParchmentFogMapPanel(ctx, state, t);
   ctx.fillStyle = 'rgba(6,10,36,0.38)';
   ctx.fillRect(0, 0, MAZE_AREA.x + MAZE_AREA.w + 12, VIEW.h);
-  const w = 580, h = 470, x = 210, y = (VIEW.h - h) / 2 + 28;
+  const isDawnEnding = state.levelIndex >= LEVELS.length - 1;
+  const w = 600, h = 505, x = 200, y = (VIEW.h - h) / 2 + 30;
   ctx.fillStyle = 'rgba(0,0,0,0.4)';
   roundRect(ctx, x + 5, y + 8, w, h, 24); ctx.fill();
   const paper = ctx.createLinearGradient(x, y, x, y + h);
@@ -646,9 +831,14 @@ export function drawWinThreeStars(ctx, state, t) {
   ctx.fillText(`·  ${state.level.name.toUpperCase()}  ·`, x + w / 2, y + 40);
   ctx.fillStyle = '#4a3418';
   ctx.font = '900 50px Georgia, serif';
-  ctx.fillText('You found the gate!', x + w / 2, y + 88);
+  ctx.fillText(isDawnEnding ? 'DAWN BREAKS!' : 'You found the gate!', x + w / 2, y + 84);
+  if (isDawnEnding) {
+    ctx.fillStyle = '#8a5a00';
+    ctx.font = '800 19px system-ui, sans-serif';
+    ctx.fillText('All six gardens lit — the keeper\'s long night is over. ★★★', x + w / 2, y + 118);
+  }
   for (let i = 0; i < 3; i++) {
-    const sx = x + w / 2 + (i - 1) * 96, sy = y + 162;
+    const sx = x + w / 2 + (i - 1) * 96, sy = y + (isDawnEnding ? 168 : 156);
     const earned = i < state.winStars;
     const pop = earned ? Math.min(1, Math.max(0, (state.winAge - 0.25 - i * 0.3) * 3)) : 1;
     const r = 37 * (0.4 + 0.6 * pop);
@@ -666,16 +856,18 @@ export function drawWinThreeStars(ctx, state, t) {
   }
   ctx.fillStyle = '#6b4e22';
   ctx.font = '700 16px system-ui, sans-serif';
-  ctx.fillText('★ finish   ★ all moon shards   ★ beat par time', x + w / 2, y + 214);
+  ctx.fillText('★ finish   ★ all moon shards   ★ beat par time', x + w / 2, y + (isDawnEnding ? 218 : 206));
   const rows = [
     ['Time', `${formatTime(state.elapsed)}   (par ${formatTime(state.parTime)})`],
     ['Steps counted', String(state.steps)],
     ['Moon shards', `${state.shardsTaken} of ${state.shards.length}`],
     ['Warden catches', String(state.catches || 0)],
+    ['Golden key + portal', `${state.hasKey ? 'key ✓' : 'key —'} · ${state.portalUses || 0} portal hops`],
+    ['Lantern oil left', `${Math.round(Math.max(0, state.oil ?? OIL_MAX))}%`],
     ['Map charted', `${Math.round((state.explored.size / (state.maze.cols * state.maze.rows)) * 100)}%`],
   ];
   rows.forEach(([label, value], i) => {
-    const ry = y + 250 + i * 33;
+    const ry = y + (isDawnEnding ? 248 : 236) + i * 29;
     ctx.textAlign = 'left';
     ctx.fillStyle = '#8a6a35';
     ctx.font = '700 17px system-ui, sans-serif';
