@@ -1,16 +1,20 @@
-// Lanternfall v2 — the dusk hedge maze with patrolling wardens.
-// Guide the lantern keeper from the start stone to the glowing EXIT gate.
-// Every cell you see is inked onto the parchment map, which fills in as
-// you walk. Every run is timed and every step counted; moon shards and a
-// par time decide your stars. Five gardens, each a bigger braided maze
-// patrolled by more wardens — and a warden who catches you costs +8
-// seconds, a dropped shard, and a trip back to the start stone, so a
-// wrong turn is never free and route choice always matters.
+// Lanternfall v3 — the dusk hedge maze with wardens, a key, and portals.
+// Guide the lantern keeper from the start stone to the glowing EXIT gate —
+// but the gate is chained shut until you fetch the golden KEY from a far
+// dead end. A PORTAL pair folds each garden in half, and lantern oil burns
+// down as you walk (flasks refill it; a guttering lantern sees less and
+// walks slower). Every cell you see is inked onto the parchment map,
+// which fills in as you walk. Every run is timed and every step counted;
+// moon shards and a par time decide your stars. Six gardens, each a bigger
+// braided maze patrolled by more wardens (1, 2, 2, 3, 4, 5) — and a warden
+// who catches you costs +8 seconds, a dropped shard, and a trip back to
+// the start stone, so a wrong turn is never free. Clear Dawn's Gate, the
+// sixth garden, and the ending breaks: dawn over every garden you lit.
 //
 // Controls: WASD / arrow keys to walk, click any path to walk there,
 // Shift to hurry past a warden, R restart, M mute, Esc menu.
 
-import { VIEW, LEVELS } from './gardens-five-levels.js';
+import { VIEW, LEVELS } from './gardens-six-levels-dawn-ending.js';
 import { generateMaze, findPath, placeShards, mulberry32 } from './braided-maze-and-pathfinding.js';
 import {
   spawnPatrollingWardens, advanceWardenPatrols, wardenCatchingKeeper,
@@ -18,8 +22,13 @@ import {
 } from './warden-patrol-catch-penalty.js';
 import {
   drawBrightHedgeMaze, drawHudTimerStepsShards, drawParchmentFogMapPanel,
-  drawTitleFiveGardens, drawWinThreeStars, mazeOrigin, cellCenter,
+  drawTitleSixGardens, drawWinThreeStars, mazeOrigin, cellCenter,
 } from './bright-hedge-maze-render.js';
+import {
+  placeGoldenKeyForLockedGate, placePortalPair, placeLanternOilFlasks,
+  lanternOilBurnRate, lanternLightRadius, OIL_MAX, OIL_FLASK_REFILL,
+  PORTAL_COOLDOWN,
+} from './key-gate-portal-lantern-oil.js';
 import { NightAudio } from './night-audio-sfx-music.js';
 
 const canvas = document.getElementById('game');
@@ -37,6 +46,16 @@ const state = {
   maze: null,
   shards: [],
   shardsTaken: 0,
+  key: null,
+  hasKey: false,
+  portals: [],
+  portalCooldown: 0,
+  portalUses: 0,
+  flasks: [],
+  oil: OIL_MAX,
+  lockedTimer: 0,
+  keyTimer: 0,
+  portalTimer: 0,
   wardens: [],
   catches: 0,
   caughtTimer: 0,
@@ -86,6 +105,17 @@ function startLevel(index, seed = SEED + index * 7919) {
   state.maze = generateMaze(state.level.cols, state.level.rows, seed, state.level.braid);
   state.shards = placeShards(state.maze, state.level.shards, seed);
   state.shardsTaken = 0;
+  state.key = placeGoldenKeyForLockedGate(state.maze, seed, state.shards);
+  state.hasKey = false;
+  state.portals = placePortalPair(state.maze, seed, [...state.shards, state.key]);
+  state.portalCooldown = 0;
+  state.portalUses = 0;
+  state.flasks = placeLanternOilFlasks(state.maze, 2, seed,
+    [...state.shards, state.key, ...state.portals]);
+  state.oil = OIL_MAX;
+  state.lockedTimer = 0;
+  state.keyTimer = 0;
+  state.portalTimer = 0;
   state.wardens = spawnPatrollingWardens(state.maze, state.level.wardens, seed, index);
   state.catches = 0;
   state.caughtTimer = 0;
@@ -97,8 +127,10 @@ function startLevel(index, seed = SEED + index * 7919) {
   state.steps = 0;
   state.walkPath = null;
   state.particles = [];
-  const solution = findPath(state.maze, state.maze.start, state.maze.exit);
-  state.parTime = Math.max(20, Math.round((solution.length - 1) * 1.55));
+  const toKey = findPath(state.maze, state.maze.start, state.key);
+  const keyToExit = findPath(state.maze, state.key, state.maze.exit);
+  const routeCells = (toKey.length - 1) + (keyToExit.length - 1);
+  state.parTime = Math.max(24, Math.round(routeCells * 1.5));
   state.bestTime = state.bestTimes?.[index] || null;
   const rand = mulberry32(seed ^ 0x51ab);
   state.fireflies = Array.from({ length: 26 }, () => ({
@@ -106,10 +138,10 @@ function startLevel(index, seed = SEED + index * 7919) {
     phase: rand() * Math.PI * 2, speed: 0.5 + rand() * 0.9,
   }));
   revealAround(state.player.x, state.player.y);
-  announce(`Level ${index + 1}, ${state.level.name}. Find the glowing exit gate.`);
+  announce(`Garden ${index + 1} of 6, ${state.level.name}. Fetch the golden key, then unlock the exit gate. Mind the wardens and your lantern oil.`);
 }
 
-function revealAround(px, py, radius = 3.05) {
+function revealAround(px, py, radius = lanternLightRadius(state.oil)) {
   const { cols, rows } = state.maze;
   const minX = Math.max(0, Math.floor(px - radius)), maxX = Math.min(cols - 1, Math.ceil(px + radius));
   const minY = Math.max(0, Math.floor(py - radius)), maxY = Math.min(rows - 1, Math.ceil(py + radius));
@@ -184,7 +216,50 @@ function onEnterCell(cx, cy) {
       announce(`Moon shard ${state.shardsTaken} of ${state.shards.length}.`);
     }
   }
-  if (cx === state.maze.exit.x && cy === state.maze.exit.y) winLevel();
+  if (state.key && !state.key.taken && state.key.x === cx && state.key.y === cy) {
+    state.key.taken = true;
+    state.hasKey = true;
+    state.keyTimer = 2.6;
+    audio.goldenKey();
+    spawnParticles(c.x, c.y, 30, ['#ffd94d', '#f5a623', '#ffffff'], 120);
+    announce('Golden key! The EXIT gate is unlocked.');
+  }
+  for (const flask of state.flasks) {
+    if (!flask.taken && flask.x === cx && flask.y === cy) {
+      flask.taken = true;
+      state.oil = Math.min(OIL_MAX, state.oil + OIL_FLASK_REFILL);
+      audio.oilFlask();
+      spawnParticles(c.x, c.y, 18, ['#ffb35c', '#ff8a2a', '#ffffff'], 80);
+      announce(`Lantern oil refilled to ${Math.round(state.oil)} percent.`);
+    }
+  }
+  if (state.portalCooldown <= 0) {
+    const hop = state.portals.findIndex((pt) => pt.x === cx && pt.y === cy);
+    if (hop >= 0) {
+      const twin = state.portals[1 - hop];
+      state.player.x = twin.x + 0.5;
+      state.player.y = twin.y + 0.5;
+      state.lastCell = { x: twin.x, y: twin.y };
+      state.walkPath = null;
+      state.portalCooldown = PORTAL_COOLDOWN;
+      state.portalUses++;
+      state.portalTimer = 2.0;
+      audio.portalHop();
+      const tc = cellCenter(state.maze, twin.x, twin.y);
+      spawnParticles(tc.x, tc.y, 34, ['#22d3ee', '#c084fc', '#ffffff'], 130);
+      revealAround(state.player.x, state.player.y);
+      announce('Portal! The garden folds in half.');
+      return;
+    }
+  }
+  if (cx === state.maze.exit.x && cy === state.maze.exit.y) {
+    if (state.hasKey) winLevel();
+    else {
+      state.lockedTimer = 2.6;
+      audio.lockedGate();
+      announce('The EXIT gate is locked. Fetch the golden key first.');
+    }
+  }
 }
 
 function winLevel() {
@@ -203,7 +278,9 @@ function winLevel() {
   audio.win();
   const c = cellCenter(state.maze, state.maze.exit.x, state.maze.exit.y);
   spawnParticles(c.x, c.y, 70, ['#ffd97a', '#ffb35c', '#c9b8ff', '#8fd8ff', '#ffffff'], 170);
-  announce(`You found the gate in ${state.elapsed.toFixed(1)} seconds, ${state.steps} steps. ${state.winStars} stars.`);
+  announce(state.levelIndex >= LEVELS.length - 1
+    ? `Dawn breaks! All six gardens lit in ${state.elapsed.toFixed(1)} seconds. ${state.winStars} stars.`
+    : `You unlocked the gate in ${state.elapsed.toFixed(1)} seconds, ${state.steps} steps. ${state.winStars} stars.`);
 }
 
 // A warden caught the keeper: the run pays in time, a shard, and position.
@@ -238,13 +315,19 @@ function update(dt) {
   state.elapsed += dt;
   state.caughtTimer = Math.max(0, state.caughtTimer - dt);
   state.catchCooldown = Math.max(0, state.catchCooldown - dt);
+  state.lockedTimer = Math.max(0, state.lockedTimer - dt);
+  state.keyTimer = Math.max(0, state.keyTimer - dt);
+  state.portalTimer = Math.max(0, state.portalTimer - dt);
+  state.portalCooldown = Math.max(0, state.portalCooldown - dt);
+  state.oil = Math.max(0, state.oil - lanternOilBurnRate(state.parTime) * dt);
   advanceWardenPatrols(state.wardens, dt);
   if (state.catchCooldown <= 0 && wardenCatchingKeeper(state.wardens, state.player)) {
     wardenCaughtKeeper();
     return;
   }
   const hurry = state.keys.has('shift') ? 1.55 : 1;
-  const speed = 3.4 * hurry; // cells per second
+  const guttering = state.oil <= 0 ? 0.62 : 1; // a dead lantern walks slow
+  const speed = 3.4 * hurry * guttering; // cells per second
   let dx = 0, dy = 0;
   if (state.keys.has('left')) dx -= 1;
   if (state.keys.has('right')) dx += 1;
@@ -364,8 +447,50 @@ function handleButton(id) {
 // ---- deterministic screenshot staging ---------------------------------------
 // ?shot=cover|caught|win|deep renders a fixed, representative moment with a
 // fixed clock, so screenshots are real renders of the game and reproducible.
-// No title screen in the four slots: cover drama, the warden catch and its
-// cost, the three-star finish, and the hardest garden with four wardens.
+// No title screen in the four slots: cover drama (golden KEY, PORTAL pair,
+// chained EXIT, two wardens), the warden catch and its cost, the three-star
+// finish through the unlocked gate, and Dawn's Gate — the sixth garden,
+// five wardens, lantern oil guttering at 16%.
+
+function exploredCellAwayFrom(taken, minPlayerDist) {
+  const { maze, player } = state;
+  const scored = maze.cells
+    .filter((c) => state.explored.has(c.y * maze.cols + c.x)
+      && c.x >= 1 && c.y >= 1 && c.x < maze.cols - 1 && c.y < maze.rows - 1
+      && !taken.some((a) => a.x === c.x && a.y === c.y)
+      && Math.hypot(c.x + 0.5 - player.x, c.y + 0.5 - player.y) >= minPlayerDist)
+    .map((c) => {
+      const spread = Math.min(...taken.map((a) => Math.hypot(c.x - a.x, c.y - a.y)));
+      const fromPlayer = Math.hypot(c.x + 0.5 - player.x, c.y + 0.5 - player.y);
+      // Spread props apart and keep them in the bright explored middle.
+      return { x: c.x, y: c.y, score: spread * 2.2 + Math.min(fromPlayer, 7) * 0.55 };
+    })
+    .sort((a, b) => b.score - a.score);
+  return scored[0] || { x: 1, y: 1 };
+}
+
+// Stage key / portals / a flask onto explored cells so the cover shows the
+// real props in real play positions (same trick as placeWardenAtCell).
+function stagePropsInView() {
+  const taken = [...state.shards.filter((sh) => !sh.taken),
+    ...state.wardens.map((w) => ({ x: Math.floor(w.x), y: Math.floor(w.y) })),
+    { x: Math.floor(state.player.x), y: Math.floor(state.player.y) }];
+  if (state.key && !state.key.taken) {
+    const spot = exploredCellAwayFrom(taken, 3.0);
+    state.key.x = spot.x; state.key.y = spot.y;
+    taken.push(spot);
+  }
+  state.portals = state.portals.map(() => {
+    const spot = exploredCellAwayFrom(taken, 2.2);
+    taken.push(spot);
+    return { x: spot.x, y: spot.y };
+  });
+  if (state.flasks[0]) {
+    const spot = exploredCellAwayFrom(taken, 1.8);
+    state.flasks[0].x = spot.x; state.flasks[0].y = spot.y;
+  }
+}
+
 function stageShot() {
   state.frozenTime = 12.4;
   if (SHOT === 'caught') {
@@ -376,11 +501,15 @@ function stageShot() {
     state.steps = 121;
     state.shards.slice(0, 3).forEach((sh) => { sh.taken = true; });
     state.shardsTaken = 3; // a fourth shard was dropped by the catch
+    state.key.taken = true; state.hasKey = true; // gate already unlocked
+    state.oil = 38;
+    state.portalUses = 1;
     state.catches = 1;
     state.caughtTimer = 2.4;
     placeWardenAtCell(state.wardens[0], path[Math.min(upto + 2, path.length - 2)]);
     if (state.wardens[1]) placeWardenAtCell(state.wardens[1], path[Math.max(2, upto - 13)]);
     if (state.wardens[2]) placeWardenAtCell(state.wardens[2], path[Math.min(upto + 9, path.length - 2)]);
+    stagePropsInView();
     state.bestTime = state.parTime + 14.2;
     state.screen = 'play';
   } else if (SHOT === 'win') {
@@ -393,7 +522,11 @@ function stageShot() {
     state.steps = 71;
     state.shards.forEach((sh) => { sh.taken = true; });
     state.shardsTaken = state.shards.length;
+    state.key.taken = true; state.hasKey = true;
+    state.oil = 57;
+    state.portalUses = 1;
     state.catches = 0;
+    stagePropsInView();
     state.bestTime = state.elapsed;
     winLevel();
     state.winAge = 2.2;
@@ -401,19 +534,23 @@ function stageShot() {
     spawnParticles(c.x, c.y, 46, ['#ffd97a', '#ffb35c', '#c9b8ff', '#ffffff'], 150);
     for (const pt of state.particles) { pt.x += pt.vx * 0.35; pt.y += pt.vy * 0.35; }
   } else if (SHOT === 'deep') {
-    state.gardensReached = 4; state.stars = { 0: 3, 1: 3, 2: 2, 3: 2 };
-    startLevel(4); // The Long Night: biggest maze, four wardens
-    const { path, upto } = walkSolutionTo(0.8);
-    state.elapsed = 118.6;
-    state.steps = 203;
+    state.gardensReached = 5; state.stars = { 0: 3, 1: 3, 2: 2, 3: 2, 4: 2 };
+    startLevel(5); // Dawn's Gate: biggest maze, five wardens, the ending
+    const { path, upto } = walkSolutionTo(0.72);
+    state.elapsed = 164.6;
+    state.steps = 261;
     state.shards.slice(0, 5).forEach((sh) => { sh.taken = true; });
     state.shardsTaken = 5;
+    state.oil = 16; // lantern guttering: light radius visibly shrunk
+    state.portalUses = 2;
     state.catches = 1;
-    const spots = [upto + 4, upto - 9, Math.floor(path.length * 0.35), Math.floor(path.length * 0.62)];
+    const spots = [upto + 4, upto - 9, Math.floor(path.length * 0.3),
+      Math.floor(path.length * 0.55), Math.floor(path.length * 0.85)];
     state.wardens.forEach((w, i) => placeWardenAtCell(w, path[Math.max(1, Math.min(spots[i], path.length - 2))]));
+    stagePropsInView();
     state.bestTime = state.parTime + 22.5;
     state.screen = 'play';
-  } else { // cover: mid-run, keeper between two wardens, EXIT gate glowing
+  } else { // cover: keeper between two wardens, KEY + PORTAL in view, EXIT chained
     state.gardensReached = 1; state.stars = { 0: 3 };
     startLevel(1);
     const { path, upto } = walkSolutionTo(0.46);
@@ -421,8 +558,10 @@ function stageShot() {
     state.steps = 54;
     state.shards.slice(0, 3).forEach((sh) => { sh.taken = true; });
     state.shardsTaken = 3;
+    state.oil = 64;
     placeWardenAtCell(state.wardens[0], path[Math.min(upto + 5, path.length - 2)]);
     if (state.wardens[1]) placeWardenAtCell(state.wardens[1], path[Math.max(2, upto - 8)]);
+    stagePropsInView();
     state.bestTime = state.parTime + 11.8;
     state.screen = 'play';
   }
@@ -478,7 +617,7 @@ function frame(now) {
   ctx.setTransform(scale, 0, 0, scale, (canvas.width - VIEW.w * scale) / 2, (canvas.height - VIEW.h * scale) / 2);
   state.buttons = [];
   if (state.screen === 'title') {
-    drawTitleFiveGardens(ctx, state, t);
+    drawTitleSixGardens(ctx, state, t);
   } else if (state.screen === 'win') {
     drawWinThreeStars(ctx, state, t);
   } else {
