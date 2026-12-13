@@ -97,6 +97,13 @@ export class NightAudio {
     [1318.5, 1568, 2093].forEach((f, i) =>
       this.tone({ freq: f, type: 'sine', dur: 0.5, gain: 0.11, delay: i * 0.07 }));
   }
+  goldenKey() { // bright unlock arpeggio
+    [880, 1108.7, 1318.5, 1760].forEach((f, i) =>
+      this.tone({ freq: f, type: 'triangle', dur: 0.55, gain: 0.13, delay: i * 0.08 }));
+  }
+  portalHop() { this.tone({ freq: 320, end: 1280, type: 'sine', dur: 0.42, gain: 0.13 }); }
+  lockedGate() { this.tone({ freq: 196, end: 147, type: 'square', dur: 0.22, gain: 0.07 }); }
+  oilFlask() { this.tone({ freq: 523.25, end: 783.99, type: 'sine', dur: 0.35, gain: 0.11 }); }
   win() {
     [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
       this.tone({ freq: f, type: 'triangle', dur: 0.85, gain: 0.14, delay: i * 0.13 }));
